@@ -126,6 +126,41 @@ class OpenAILLMModel(LLMModel):
         client = client.with_options(timeout=timeout, max_retries=0)
         return client
 
+    @staticmethod
+    def _validate_structured(parsed, return_type):
+        """Validate structured output with tolerance for extra/missing `res` wrappers.
+
+        Some OpenAI-compatible models (e.g. DeepSeek V4 Flash) occasionally
+        double-wrap tool arguments as `{"res": {"res": {...}}}` or omit the
+        outer `{"res": ...}` wrapper altogether.
+        """
+        try:
+            return return_type.model_validate(parsed)
+        except Exception as first_err:
+            if not (isinstance(parsed, dict) and "res" in getattr(return_type, "model_fields", {})):
+                raise
+            # 1) Unwrap redundant outer `{"res": {"res": ...}}` layers
+            candidate = parsed
+            for _ in range(3):
+                if (
+                    isinstance(candidate, dict)
+                    and set(candidate.keys()) == {"res"}
+                    and isinstance(candidate["res"], dict)
+                ):
+                    candidate = candidate["res"]
+                    try:
+                        return return_type.model_validate(candidate)
+                    except Exception:
+                        continue
+                break
+            # 2) Wrap flat payload `{"summary": ...}` -> `{"res": {...}}`
+            if "res" not in parsed:
+                try:
+                    return return_type.model_validate({"res": parsed})
+                except Exception:
+                    pass
+            raise first_err
+
     def _completion(self, _prompt, return_type, temperature=0.5):
         import json
 
@@ -178,7 +213,7 @@ class OpenAILLMModel(LLMModel):
             raw_args = message.tool_calls[0].function.arguments
             try:
                 parsed = json.loads(raw_args)
-                validated = return_type.model_validate(parsed)
+                validated = self._validate_structured(parsed, return_type)
                 return validated.res
             except (json.JSONDecodeError, Exception):
                 # JSON parse 失敗 → 試 regex extract
@@ -186,7 +221,7 @@ class OpenAILLMModel(LLMModel):
                 if json_match:
                     try:
                         parsed = json.loads(json_match.group())
-                        validated = return_type.model_validate(parsed)
+                        validated = self._validate_structured(parsed, return_type)
                         return validated.res
                     except Exception:
                         pass
@@ -198,14 +233,14 @@ class OpenAILLMModel(LLMModel):
         if return_type is not None and ret:
             try:
                 parsed = json.loads(ret)
-                validated = return_type.model_validate(parsed)
+                validated = self._validate_structured(parsed, return_type)
                 return validated.res
             except json.JSONDecodeError:
                 json_match = re.search(r'\{.*\}', ret, re.DOTALL)
                 if json_match:
                     try:
                         parsed = json.loads(json_match.group())
-                        validated = return_type.model_validate(parsed)
+                        validated = self._validate_structured(parsed, return_type)
                         return validated.res
                     except Exception:
                         pass

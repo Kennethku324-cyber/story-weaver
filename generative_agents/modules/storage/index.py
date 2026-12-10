@@ -14,10 +14,20 @@ from llama_index.core import Settings
 
 from modules import utils
 
-# 並行 agent think：每個 agent 有自己嘅 SentenceTransformer 實例，但 torch CPU
-# 多實例並行 encode 會 segfault（exit 139）。全局鎖將 embedding 串行化——
-# 每次 encode 只係 ~60ms，唔影響並行 think 嘅收益（LLM call 先係大宗）。
+# 並行 agent think：共用同一個 SentenceTransformer 實例（按 model_name cache）+ 全局鎖，
+# 避免每個角色／每回合重複從磁碟載入權重（節省時間同 RAM），同時防止 torch CPU 並行 segfault。
 _EMBED_LOCK = threading.Lock()
+_HF_EMBED_CACHE: dict[str, "LockedHuggingFaceEmbedding"] = {}
+
+
+def get_cached_hf_embedding(model_name: str) -> "LockedHuggingFaceEmbedding":
+    """Return a shared LockedHuggingFaceEmbedding singleton per model_name."""
+    with _EMBED_LOCK:
+        cached = _HF_EMBED_CACHE.get(model_name)
+        if cached is None:
+            cached = LockedHuggingFaceEmbedding(model_name=model_name)
+            _HF_EMBED_CACHE[model_name] = cached
+        return cached
 
 
 class LockedHuggingFaceEmbedding(HuggingFaceEmbedding):
@@ -40,7 +50,7 @@ class LlamaIndex:
     def __init__(self, embedding_config, path=None):
         self._config = {"max_nodes": 0}
         if embedding_config["provider"] == "hugging_face":
-            embed_model = LockedHuggingFaceEmbedding(model_name=embedding_config["model"])
+            embed_model = get_cached_hf_embedding(embedding_config["model"])
         elif embedding_config["provider"] == "ollama":
             embed_model = OllamaEmbedding(
                 model_name=embedding_config["model"],

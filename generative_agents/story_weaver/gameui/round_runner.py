@@ -390,27 +390,35 @@ class RoundRunner:
                 pass
             # lock 已喺 _run_round_inner 嘅 finally 釋放，唔使再 release
 
+    def _can_reuse_server(self) -> bool:
+        """只有全局 GenerativeAgentsMap 單例仲屬於本故事先可以安全重用 server。"""
+        if self._server is None:
+            return False
+        if self._server_factory is not None:
+            return True
+        try:
+            from modules.game import get_game
+            return get_game() is self._server.game
+        except Exception:
+            return False
+
     def _run_round_inner(self, round_no: int) -> None:
         _debug_log(self.folder, f"_run_round_inner: ENTER round={round_no}")
         try:
-            # [story-weaver:server-rebuild] 每回合強制重建 server，
-            # 確保 start_step 由 game_ui_state.sim_step_cursor 決定（唔會 re-simulate）。
-            # 但 prewarm 可能仲起緊 server（hold 住 _server_lock），
-            # 所以唔搶 lock 住，等 _get_server 自己排隊。
-            _debug_log(self.folder, "_run_round_inner: waiting for _get_server (prewarm may be building)")
-            # round 1 重用 prewarm 嘅 server（唔使等多次 45s rebuild）
-            # round 2+ 要 rebuild（start_step 唔同，唔可以 re-simulate）
-            if round_no > 1:
-                with self._server_lock:
-                    self._server = None
+            # 同一故事跨回合重用 server（保留已注入嘅記憶同好感度，免去每回合重建開銷）；
+            # 若中間有其他故事替換咗全局 game 單例，先強制重建。
             state = self.store.load()
+            with self._server_lock:
+                if self._server is not None and not self._can_reuse_server():
+                    self._server = None
             logger.info(
                 "round_runner: 第 %d 回合開始 — sim_step_cursor=%d, steps=%d",
                 round_no, state.sim_step_cursor, self.steps_per_round()
             )
             server = self._get_server()
+            server.start_step = state.sim_step_cursor
             logger.info(
-                "round_runner: server built — start_step=%d, config_step=%d",
+                "round_runner: server ready — start_step=%d, config_step=%d",
                 server.start_step, server.config.get("step", -1)
             )
             gm = self._get_gm()
