@@ -1,0 +1,170 @@
+{
+  "stride": 10,
+  "time": {
+    "start": "20240213-09:30"
+  },
+  "maze": {
+    "path": "assets/village/maze.json"
+  },
+  "agent_base": {
+    "percept": {
+      "mode": "box",
+      "vision_r": 8,
+      "att_bandwidth": 8
+    },
+    "schedule": {
+      "max_try": 5,
+      "diversity": 5
+    },
+    "think": {
+      "llm": {
+        "provider": "openai",
+        "model": "deepseek-v4-flash",
+        "base_url": "https://api.deepseek.com",
+        "api_key": ""
+      },
+      "interval": 1000,
+      "poignancy_max": 150
+    },
+    "chat_iter": 1,
+    "associate": {
+      "embedding": {
+        "provider": "hugging_face",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "base_url": "",
+        "api_key": ""
+      },
+      "retention": 4
+    }
+  },
+  "agents": {
+    "伊莎貝拉": {
+      "config_path": "assets/village/story_agents/當四位角色都發現心上人既暗戀對像係自己朋友時會係點呢……/伊莎貝拉/agent.json",
+      "relationships": {
+        "克勞斯": {
+          "score": 85,
+          "desc": ""
+        },
+        "卡洛斯": {
+          "score": 40,
+          "desc": ""
+        },
+        "山本百合子": {
+          "score": 45,
+          "desc": ""
+        }
+      }
+    },
+    "克勞斯": {
+      "config_path": "assets/village/story_agents/當四位角色都發現心上人既暗戀對像係自己朋友時會係點呢……/克勞斯/agent.json",
+      "relationships": {
+        "伊莎貝拉": {
+          "score": 35,
+          "desc": ""
+        },
+        "卡洛斯": {
+          "score": 30,
+          "desc": ""
+        },
+        "山本百合子": {
+          "score": 80,
+          "desc": ""
+        }
+      }
+    },
+    "卡洛斯": {
+      "config_path": "assets/village/story_agents/當四位角色都發現心上人既暗戀對像係自己朋友時會係點呢……/卡洛斯/agent.json",
+      "relationships": {
+        "伊莎貝拉": {
+          "score": 80,
+          "desc": ""
+        },
+        "克勞斯": {
+          "score": 30,
+          "desc": ""
+        },
+        "山本百合子": {
+          "score": 30,
+          "desc": ""
+        }
+      }
+    },
+    "山本百合子": {
+      "config_path": "assets/village/story_agents/當四位角色都發現心上人既暗戀對像係自己朋友時會係點呢……/山本百合子/agent.json",
+      "relationships": {
+        "伊莎貝拉": {
+          "score": 40,
+          "desc": ""
+        },
+        "克勞斯": {
+          "score": 40,
+          "desc": ""
+        },
+        "卡洛斯": {
+          "score": 80,
+          "desc": ""
+        }
+      }
+    }
+  },
+  "affinity": {
+    "伊莎貝拉": {
+      "克勞斯": {
+        "value": 85,
+        "label": ""
+      },
+      "卡洛斯": {
+        "value": 40,
+        "label": ""
+      },
+      "山本百合子": {
+        "value": 45,
+        "label": ""
+      }
+    },
+    "克勞斯": {
+      "伊莎貝拉": {
+        "value": 35,
+        "label": ""
+      },
+      "卡洛斯": {
+        "value": 30,
+        "label": ""
+      },
+      "山本百合子": {
+        "value": 80,
+        "label": ""
+      }
+    },
+    "卡洛斯": {
+      "伊莎貝拉": {
+        "value": 80,
+        "label": ""
+      },
+      "克勞斯": {
+        "value": 30,
+        "label": ""
+      },
+      "山本百合子": {
+        "value": 30,
+        "label": ""
+      }
+    },
+    "山本百合子": {
+      "伊莎貝拉": {
+        "value": 40,
+        "label": ""
+      },
+      "克勞斯": {
+        "value": 40,
+        "label": ""
+      },
+      "卡洛斯": {
+        "value": 80,
+        "label": ""
+      }
+    }
+  },
+  "affinity_rounds": [],
+  "affinity_meta": {}
+}

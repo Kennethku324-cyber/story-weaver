@@ -21,21 +21,16 @@ model = SentenceTransformer('BAAI/bge-small-zh-v1.5'); \
 print(f'Preloaded: {model.get_sentence_embedding_dimension()} dims') \
 "
 
-# 將內建故事情節 backup 到模板目錄（volume mount 會蓋過 results/checkpoints）
-RUN if [ -d /app/generative_agents/results/checkpoints ]; then \
-      mkdir -p /app/story_templates && \
-      cp -r /app/generative_agents/results/checkpoints/* /app/story_templates/ 2>/dev/null || true; \
-    fi
-
-# 啟動 script：copy 內建故事去 volume（如果唔存在），然後 start server
+# 啟動 script：從 Git 追蹤嘅 data/story_templates 同步內建範本故事去 volume（唔覆蓋進度），然後 start server
 RUN echo '#!/bin/bash\n\
+shopt -s nullglob\n\
 DEST="/app/generative_agents/results/checkpoints"\n\
-SRC="/app/story_templates"\n\
+SRC="/app/generative_agents/data/story_templates"\n\
 mkdir -p "$DEST"\n\
 if [ -d "$SRC" ]; then\n\
   for d in "$SRC"/*/; do\n\
     name=$(basename "$d")\n\
-    if [ ! -d "$DEST/$name" ]; then\n\
+    if [ ! -f "$DEST/$name/story.json" ] || [ ! -f "$DEST/$name/sim_config.json" ]; then\n\
       echo "Copying built-in story: $name"\n\
       cp -r "$d" "$DEST/"\n\
     fi\n\

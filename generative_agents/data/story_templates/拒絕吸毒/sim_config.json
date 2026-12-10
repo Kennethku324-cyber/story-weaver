@@ -1,0 +1,170 @@
+{
+  "stride": 10,
+  "time": {
+    "start": "20240213-09:30"
+  },
+  "maze": {
+    "path": "assets/village/maze.json"
+  },
+  "agent_base": {
+    "percept": {
+      "mode": "box",
+      "vision_r": 8,
+      "att_bandwidth": 8
+    },
+    "schedule": {
+      "max_try": 5,
+      "diversity": 5
+    },
+    "think": {
+      "llm": {
+        "provider": "openai",
+        "model": "deepseek-v4-flash",
+        "base_url": "https://api.deepseek.com",
+        "api_key": ""
+      },
+      "interval": 1000,
+      "poignancy_max": 150
+    },
+    "chat_iter": 1,
+    "associate": {
+      "embedding": {
+        "provider": "hugging_face",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "base_url": "",
+        "api_key": ""
+      },
+      "retention": 4
+    }
+  },
+  "agents": {
+    "塔瑪拉": {
+      "config_path": "assets/village/story_agents/拒絕吸毒/塔瑪拉/agent.json",
+      "relationships": {
+        "梅": {
+          "score": 60,
+          "desc": "學生"
+        },
+        "山姆": {
+          "score": 70,
+          "desc": "爺爺"
+        },
+        "弗朗西斯科": {
+          "score": 60,
+          "desc": "朋友"
+        }
+      }
+    },
+    "梅": {
+      "config_path": "assets/village/story_agents/拒絕吸毒/梅/agent.json",
+      "relationships": {
+        "塔瑪拉": {
+          "score": 60,
+          "desc": "老師"
+        },
+        "山姆": {
+          "score": 20,
+          "desc": "學生家長"
+        },
+        "弗朗西斯科": {
+          "score": 0,
+          "desc": "陌生人"
+        }
+      }
+    },
+    "山姆": {
+      "config_path": "assets/village/story_agents/拒絕吸毒/山姆/agent.json",
+      "relationships": {
+        "塔瑪拉": {
+          "score": 80,
+          "desc": "孫女老師"
+        },
+        "梅": {
+          "score": 40,
+          "desc": "孫女"
+        },
+        "弗朗西斯科": {
+          "score": 0,
+          "desc": "陌生人"
+        }
+      }
+    },
+    "弗朗西斯科": {
+      "config_path": "assets/village/story_agents/拒絕吸毒/弗朗西斯科/agent.json",
+      "relationships": {
+        "塔瑪拉": {
+          "score": 40,
+          "desc": "朋友"
+        },
+        "梅": {
+          "score": 0,
+          "desc": "陌生人"
+        },
+        "山姆": {
+          "score": 0,
+          "desc": "陌生人"
+        }
+      }
+    }
+  },
+  "affinity": {
+    "塔瑪拉": {
+      "梅": {
+        "value": 60,
+        "label": "學生"
+      },
+      "山姆": {
+        "value": 70,
+        "label": "爺爺"
+      },
+      "弗朗西斯科": {
+        "value": 60,
+        "label": "朋友"
+      }
+    },
+    "梅": {
+      "塔瑪拉": {
+        "value": 60,
+        "label": "老師"
+      },
+      "山姆": {
+        "value": 20,
+        "label": "學生家長"
+      },
+      "弗朗西斯科": {
+        "value": 0,
+        "label": "陌生人"
+      }
+    },
+    "山姆": {
+      "塔瑪拉": {
+        "value": 80,
+        "label": "孫女老師"
+      },
+      "梅": {
+        "value": 40,
+        "label": "孫女"
+      },
+      "弗朗西斯科": {
+        "value": 0,
+        "label": "陌生人"
+      }
+    },
+    "弗朗西斯科": {
+      "塔瑪拉": {
+        "value": 40,
+        "label": "朋友"
+      },
+      "梅": {
+        "value": 0,
+        "label": "陌生人"
+      },
+      "山姆": {
+        "value": 0,
+        "label": "陌生人"
+      }
+    }
+  },
+  "affinity_rounds": [],
+  "affinity_meta": {}
+}

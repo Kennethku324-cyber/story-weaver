@@ -1,0 +1,170 @@
+{
+  "stride": 10,
+  "time": {
+    "start": "20240213-09:30"
+  },
+  "maze": {
+    "path": "assets/village/maze.json"
+  },
+  "agent_base": {
+    "percept": {
+      "mode": "box",
+      "vision_r": 8,
+      "att_bandwidth": 8
+    },
+    "schedule": {
+      "max_try": 5,
+      "diversity": 5
+    },
+    "think": {
+      "llm": {
+        "provider": "openai",
+        "model": "deepseek-v4-flash",
+        "base_url": "https://api.deepseek.com",
+        "api_key": ""
+      },
+      "interval": 1000,
+      "poignancy_max": 150
+    },
+    "chat_iter": 1,
+    "associate": {
+      "embedding": {
+        "provider": "hugging_face",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "base_url": "",
+        "api_key": ""
+      },
+      "retention": 4
+    }
+  },
+  "agents": {
+    "亞當": {
+      "config_path": "assets/village/story_agents/貓貓鬥一番/亞當/agent.json",
+      "relationships": {
+        "沃爾夫岡": {
+          "score": 80,
+          "desc": "朋友"
+        },
+        "克勞斯": {
+          "score": 0,
+          "desc": ""
+        },
+        "海莉": {
+          "score": 0,
+          "desc": ""
+        }
+      }
+    },
+    "沃爾夫岡": {
+      "config_path": "assets/village/story_agents/貓貓鬥一番/沃爾夫岡/agent.json",
+      "relationships": {
+        "亞當": {
+          "score": 80,
+          "desc": "朋友"
+        },
+        "克勞斯": {
+          "score": 0,
+          "desc": ""
+        },
+        "海莉": {
+          "score": 0,
+          "desc": ""
+        }
+      }
+    },
+    "克勞斯": {
+      "config_path": "assets/village/story_agents/貓貓鬥一番/克勞斯/agent.json",
+      "relationships": {
+        "亞當": {
+          "score": 45,
+          "desc": ""
+        },
+        "沃爾夫岡": {
+          "score": 50,
+          "desc": ""
+        },
+        "海莉": {
+          "score": 80,
+          "desc": "情侶"
+        }
+      }
+    },
+    "海莉": {
+      "config_path": "assets/village/story_agents/貓貓鬥一番/海莉/agent.json",
+      "relationships": {
+        "亞當": {
+          "score": 40,
+          "desc": ""
+        },
+        "沃爾夫岡": {
+          "score": 50,
+          "desc": ""
+        },
+        "克勞斯": {
+          "score": 80,
+          "desc": "情侶"
+        }
+      }
+    }
+  },
+  "affinity": {
+    "亞當": {
+      "沃爾夫岡": {
+        "value": 80,
+        "label": "朋友"
+      },
+      "克勞斯": {
+        "value": 0,
+        "label": ""
+      },
+      "海莉": {
+        "value": 0,
+        "label": ""
+      }
+    },
+    "沃爾夫岡": {
+      "亞當": {
+        "value": 80,
+        "label": "朋友"
+      },
+      "克勞斯": {
+        "value": 0,
+        "label": ""
+      },
+      "海莉": {
+        "value": 0,
+        "label": ""
+      }
+    },
+    "克勞斯": {
+      "亞當": {
+        "value": 45,
+        "label": ""
+      },
+      "沃爾夫岡": {
+        "value": 50,
+        "label": ""
+      },
+      "海莉": {
+        "value": 80,
+        "label": "情侶"
+      }
+    },
+    "海莉": {
+      "亞當": {
+        "value": 40,
+        "label": ""
+      },
+      "沃爾夫岡": {
+        "value": 50,
+        "label": ""
+      },
+      "克勞斯": {
+        "value": 80,
+        "label": "情侶"
+      }
+    }
+  },
+  "affinity_rounds": [],
+  "affinity_meta": {}
+}

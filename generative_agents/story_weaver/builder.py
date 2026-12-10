@@ -15,6 +15,7 @@ import threading
 from dataclasses import dataclass, field
 
 from .housing import HousingConflict, HousingRegistry
+from .paths import STORY_TEMPLATES_ROOT
 from .schemas import (
     CharacterIn,
     ClampNotice,
@@ -512,3 +513,68 @@ def restore_story_agent_assets(static_root: str, checkpoints_root: str) -> list[
                     shutil.copyfile(source_asset, os.path.join(os.path.dirname(target), asset_name))
             restored.append(name)
     return restored
+
+
+def seed_builtin_stories(
+    checkpoints_root: str,
+    templates_root: str | None = None,
+) -> list[str]:
+    """Ensure built-in template stories exist in checkpoints_root.
+
+    Copies each template story from ``data/story_templates/<name>`` when
+    missing from ``checkpoints_root`` without overwriting in-progress saves.
+    """
+    src_root = templates_root or str(STORY_TEMPLATES_ROOT)
+    seeded: list[str] = []
+    if not os.path.isdir(src_root):
+        return seeded
+    os.makedirs(checkpoints_root, exist_ok=True)
+    for story_name in sorted(os.listdir(src_root)):
+        src_dir = os.path.join(src_root, story_name)
+        if not os.path.isdir(src_dir):
+            continue
+        if not (
+            os.path.isfile(os.path.join(src_dir, "story.json"))
+            and os.path.isfile(os.path.join(src_dir, "sim_config.json"))
+        ):
+            continue
+        dst_dir = os.path.join(checkpoints_root, story_name)
+        dst_story = os.path.join(dst_dir, "story.json")
+        dst_sim = os.path.join(dst_dir, "sim_config.json")
+        if not (os.path.isfile(dst_story) and os.path.isfile(dst_sim)):
+            shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
+            seeded.append(story_name)
+            continue
+        # Preserve progress on existing saves, but make sure builtin flag & asset backups exist.
+        try:
+            with open(dst_story, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if not meta.get("builtin"):
+                meta["builtin"] = True
+                with open(dst_story, "w", encoding="utf-8") as f:
+                    json.dump(meta, f, ensure_ascii=False, indent=2)
+        except (OSError, json.JSONDecodeError):
+            pass
+        src_assets = os.path.join(src_dir, "agent_assets")
+        dst_assets = os.path.join(dst_dir, "agent_assets")
+        if os.path.isdir(src_assets) and not os.path.isdir(dst_assets):
+            shutil.copytree(src_assets, dst_assets, dirs_exist_ok=True)
+    return seeded
+
+
+def is_builtin_story(
+    story_name: str,
+    checkpoints_root: str,
+    templates_root: str | None = None,
+) -> bool:
+    """Return True if ``story_name`` is a protected built-in template story."""
+    story_json = os.path.join(checkpoints_root, story_name, "story.json")
+    if os.path.isfile(story_json):
+        try:
+            with open(story_json, "r", encoding="utf-8") as f:
+                if json.load(f).get("builtin"):
+                    return True
+        except (OSError, json.JSONDecodeError):
+            pass
+    src_root = templates_root or str(STORY_TEMPLATES_ROOT)
+    return os.path.isfile(os.path.join(src_root, story_name, "story.json"))

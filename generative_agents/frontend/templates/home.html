@@ -8,13 +8,16 @@
                 border-radius: 8px; padding: .8em 1.2em; margin-bottom: .8em; }
   .story-item .info { flex: 1; }
   .story-item .name { font-weight: bold; }
+  .story-item .badge { display: inline-block; font-size: 11px; font-weight: normal;
+                       background: #f3e5d8; color: #8c3f14; border-radius: 999px;
+                       padding: .1em .6em; margin-left: .5em; vertical-align: middle; }
   .story-item .meta { color: #888; font-size: 13px; }
   .btn-continue { background: #b3541e; color: #fff; border: none; border-radius: 999px;
-                  padding: .4em 1.2em; text-decoration: none; }
+                  padding: .4em 1.2em; text-decoration: none; white-space: nowrap; }
   .btn-delete { background: none; color: #c00; border: 1px solid #c00; border-radius: 999px;
-                padding: .4em 1em; cursor: pointer; }
+                padding: .4em 1em; cursor: pointer; white-space: nowrap; }
   .btn-replay { background: none; color: #888; border: 1px solid #888; border-radius: 999px;
-                padding: .4em 1em; cursor: pointer; margin-left: .4em; }
+                padding: .4em 1em; cursor: pointer; margin-left: .4em; white-space: nowrap; }
 </style>
 
 <div class="home-wrap">
@@ -28,28 +31,46 @@
 
 <script>
 (function () {
-  fetch("/api/stories").then(function (r) { return r.json(); }).then(function (body) {
-    var list = document.getElementById("story-list");
-    var stories = body.stories || [];
-    if (!stories.length) return;
-    var title = document.createElement("h4");
-    title.textContent = "繼續之前嘅故事";
-    list.appendChild(title);
-    stories.forEach(function (s) {
-      var item = document.createElement("div");
-      item.className = "story-item";
-      var info = document.createElement("div");
-      info.className = "info";
-      var statusText = s.status ? ("第 " + (s.round || 0) + " 回合") : "未開始";
-      info.innerHTML = '<div class="name"></div><div class="meta"></div>';
-      info.querySelector(".name").textContent = s.name;
-      info.querySelector(".meta").textContent =
-        statusText + (s.characters.length ? " · " + s.characters.join("、") : "") +
-        (s.opening ? " · " + s.opening + "…" : "");
-      var go = document.createElement("a");
-      go.className = "btn-continue";
-      go.textContent = "繼續玩";
-      go.href = "/game?name=" + encodeURIComponent(s.name);
+  function renderStoryItem(s) {
+    var item = document.createElement("div");
+    item.className = "story-item";
+    var info = document.createElement("div");
+    info.className = "info";
+    var statusText = s.status ? ("第 " + (s.round || 0) + " 回合") : "未開始";
+    info.innerHTML = '<div class="name"></div><div class="meta"></div>';
+    var nameEl = info.querySelector(".name");
+    nameEl.textContent = s.name;
+    if (s.builtin) {
+      var badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "範本";
+      nameEl.appendChild(badge);
+    }
+    info.querySelector(".meta").textContent =
+      statusText + (s.characters.length ? " · " + s.characters.join("、") : "") +
+      (s.opening ? " · " + s.opening + "…" : "");
+    var go = document.createElement("a");
+    go.className = "btn-continue";
+    go.textContent = (s.round && s.round > 0) ? "繼續玩" : (s.builtin ? "開始玩" : "繼續玩");
+    go.href = "/game?name=" + encodeURIComponent(s.name);
+    // [story-weaver:replay] 重玩掣 — 清空進度保留角色
+    var replay = document.createElement("button");
+    replay.className = "btn-replay";
+    replay.textContent = "重玩";
+    replay.addEventListener("click", function () {
+      if (!window.confirm("重玩「" + s.name + "」？進度會清空，但角色設定同故事開端會保留。")) return;
+      fetch("/api/story/reset", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: s.name }),
+      }).then(function (r) { return r.json(); }).then(function (body) {
+        if (body.ok) location.href = "/game?name=" + encodeURIComponent(s.name);
+        else window.alert(body.error || "重設失敗");
+      });
+    });
+    item.appendChild(info);
+    item.appendChild(go);
+    item.appendChild(replay);
+    if (!s.builtin) {
       var del = document.createElement("button");
       del.className = "btn-delete";
       del.textContent = "刪除";
@@ -63,26 +84,29 @@
           else window.alert(body.error || "刪除失敗");
         });
       });
-      // [story-weaver:replay] 重玩掣 — 清空進度保留角色
-      var replay = document.createElement("button");
-      replay.className = "btn-replay";
-      replay.textContent = "重玩";
-      replay.addEventListener("click", function () {
-        if (!window.confirm("重玩「" + s.name + "」？進度會清空，但角色設定同故事開端會保留。")) return;
-        fetch("/api/story/reset", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: s.name }),
-        }).then(function (r) { return r.json(); }).then(function (body) {
-          if (body.ok) location.href = "/game?name=" + encodeURIComponent(s.name);
-          else window.alert(body.error || "重設失敗");
-        });
-      });
-      item.appendChild(info);
-      item.appendChild(go);
-      item.appendChild(replay);
       item.appendChild(del);
-      list.appendChild(item);
-    });
+    }
+    return item;
+  }
+
+  fetch("/api/stories").then(function (r) { return r.json(); }).then(function (body) {
+    var list = document.getElementById("story-list");
+    var stories = body.stories || [];
+    if (!stories.length) return;
+    var builtins = stories.filter(function (s) { return s.builtin; });
+    var custom = stories.filter(function (s) { return !s.builtin; });
+    if (builtins.length) {
+      var builtinTitle = document.createElement("h4");
+      builtinTitle.textContent = "範本故事";
+      list.appendChild(builtinTitle);
+      builtins.forEach(function (s) { list.appendChild(renderStoryItem(s)); });
+    }
+    if (custom.length) {
+      var customTitle = document.createElement("h4");
+      customTitle.textContent = "繼續之前嘅故事";
+      list.appendChild(customTitle);
+      custom.forEach(function (s) { list.appendChild(renderStoryItem(s)); });
+    }
   });
 })();
 </script>

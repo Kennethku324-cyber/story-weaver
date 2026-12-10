@@ -23,7 +23,11 @@ from story_weaver.recap.api import configure as configure_recap
 from story_weaver.recap.api import recap_bp
 from story_weaver.recap.service import RecapService
 from story_weaver.routes import setup_bp
-from story_weaver.builder import restore_story_agent_assets
+from story_weaver.builder import (
+    is_builtin_story,
+    restore_story_agent_assets,
+    seed_builtin_stories,
+)
 
 from .models import UIStatus
 from .llm_settings import load_settings, save_settings, test_llm
@@ -62,7 +66,11 @@ def get_runner(session: str) -> RoundRunner | None:
             if _runner_factory is not None:
                 runner = _runner_factory(session, folder)
             else:
-                runner = RoundRunner(session, folder)
+                runner = RoundRunner(
+                    session,
+                    folder,
+                    static_root=os.path.join(GEN_ROOT, "frontend", "static"),
+                )
             try:
                 runner.init_if_needed()
                 runner.recover()
@@ -95,13 +103,22 @@ def _rate_limit(key: str, max_req: int = 10, window: int = 60) -> bool:
     return False
 
 
-def create_app() -> Flask:
+def create_app(seed_builtins: bool | None = None) -> Flask:
     app = Flask(
         __name__,
         template_folder=os.path.join(GEN_ROOT, "frontend", "templates"),
         static_folder=os.path.join(GEN_ROOT, "frontend", "static"),
         static_url_path="/static",
     )
+    if seed_builtins is None:
+        seed_builtins = (
+            not os.environ.get("STORY_WEAVER_CHECKPOINTS")
+            or os.environ.get("STORY_WEAVER_SEED_BUILTINS") == "1"
+        )
+    if seed_builtins:
+        seeded = seed_builtin_stories(_checkpoints_root())
+        if seeded:
+            logger.info("Seeded built-in stories: %s", ", ".join(seeded))
     restored = restore_story_agent_assets(
         app.static_folder, _checkpoints_root()
     )
@@ -147,6 +164,7 @@ def create_app() -> Flask:
                     "opening": (meta.get("story_opening") or "")[:60],
                     "characters": meta.get("characters") or [],
                     "created_at": meta.get("created_at", ""),
+                    "builtin": bool(meta.get("builtin", False)),
                     "round": None,
                     "status": None,
                 }
@@ -171,6 +189,8 @@ def create_app() -> Flask:
         folder = os.path.join(_checkpoints_root(), name)
         if not os.path.isdir(folder):
             return jsonify({"error": f"搵唔到故事「{name}」"}), 404
+        if is_builtin_story(name, _checkpoints_root()):
+            return jsonify({"error": "內建範本故事唔可以刪除，如果想重新開始可以撳「重玩」"}), 403
         # 推演中唔准刪
         with _runners_lock:
             runner = _runners.get(name)
