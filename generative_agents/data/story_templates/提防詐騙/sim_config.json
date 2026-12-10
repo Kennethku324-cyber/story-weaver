@@ -1,0 +1,170 @@
+{
+  "stride": 10,
+  "time": {
+    "start": "20240213-09:30"
+  },
+  "maze": {
+    "path": "assets/village/maze.json"
+  },
+  "agent_base": {
+    "percept": {
+      "mode": "box",
+      "vision_r": 8,
+      "att_bandwidth": 8
+    },
+    "schedule": {
+      "max_try": 5,
+      "diversity": 5
+    },
+    "think": {
+      "llm": {
+        "provider": "openai",
+        "model": "deepseek-v4-flash",
+        "base_url": "https://api.deepseek.com",
+        "api_key": ""
+      },
+      "interval": 1000,
+      "poignancy_max": 150
+    },
+    "chat_iter": 1,
+    "associate": {
+      "embedding": {
+        "provider": "hugging_face",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "base_url": "",
+        "api_key": ""
+      },
+      "retention": 4
+    }
+  },
+  "agents": {
+    "詹妮弗": {
+      "config_path": "assets/village/story_agents/提防詐騙/詹妮弗/agent.json",
+      "relationships": {
+        "阿伊莎": {
+          "score": 85,
+          "desc": "疼愛嘅孫女"
+        },
+        "瑞恩": {
+          "score": 35,
+          "desc": "熱心鄰居"
+        },
+        "拉吉夫": {
+          "score": 45,
+          "desc": "以為係好心幫手嘅銀行顧問"
+        }
+      }
+    },
+    "阿伊莎": {
+      "config_path": "assets/village/story_agents/提防詐騙/阿伊莎/agent.json",
+      "relationships": {
+        "詹妮弗": {
+          "score": 90,
+          "desc": "最錫自己嘅婆婆"
+        },
+        "瑞恩": {
+          "score": 65,
+          "desc": "信賴嘅防騙朋友"
+        },
+        "拉吉夫": {
+          "score": -50,
+          "desc": "覺得佢鬼祟可疑"
+        }
+      }
+    },
+    "瑞恩": {
+      "config_path": "assets/village/story_agents/提防詐騙/瑞恩/agent.json",
+      "relationships": {
+        "詹妮弗": {
+          "score": 50,
+          "desc": "需要保護嘅長輩街坊"
+        },
+        "阿伊莎": {
+          "score": 65,
+          "desc": "一齊幫手嘅拍檔"
+        },
+        "拉吉夫": {
+          "score": -75,
+          "desc": "懷疑係詐騙犯"
+        }
+      }
+    },
+    "拉吉夫": {
+      "config_path": "assets/village/story_agents/提防詐騙/拉吉夫/agent.json",
+      "relationships": {
+        "詹妮弗": {
+          "score": 20,
+          "desc": "準備落手嘅目標"
+        },
+        "阿伊莎": {
+          "score": -45,
+          "desc": "妨礙計劃嘅麻煩孫女"
+        },
+        "瑞恩": {
+          "score": -70,
+          "desc": "怕被佢識穿嘅勁敵"
+        }
+      }
+    }
+  },
+  "affinity": {
+    "詹妮弗": {
+      "阿伊莎": {
+        "value": 85,
+        "label": "疼愛嘅孫女"
+      },
+      "瑞恩": {
+        "value": 35,
+        "label": "熱心鄰居"
+      },
+      "拉吉夫": {
+        "value": 45,
+        "label": "以為係好心幫手嘅銀行顧問"
+      }
+    },
+    "阿伊莎": {
+      "詹妮弗": {
+        "value": 90,
+        "label": "最錫自己嘅婆婆"
+      },
+      "瑞恩": {
+        "value": 65,
+        "label": "信賴嘅防騙朋友"
+      },
+      "拉吉夫": {
+        "value": -50,
+        "label": "覺得佢鬼祟可疑"
+      }
+    },
+    "瑞恩": {
+      "詹妮弗": {
+        "value": 50,
+        "label": "需要保護嘅長輩街坊"
+      },
+      "阿伊莎": {
+        "value": 65,
+        "label": "一齊幫手嘅拍檔"
+      },
+      "拉吉夫": {
+        "value": -75,
+        "label": "懷疑係詐騙犯"
+      }
+    },
+    "拉吉夫": {
+      "詹妮弗": {
+        "value": 20,
+        "label": "準備落手嘅目標"
+      },
+      "阿伊莎": {
+        "value": -45,
+        "label": "妨礙計劃嘅麻煩孫女"
+      },
+      "瑞恩": {
+        "value": -70,
+        "label": "怕被佢識穿嘅勁敵"
+      }
+    }
+  },
+  "affinity_rounds": [],
+  "affinity_meta": {}
+}

@@ -12,6 +12,7 @@ from story_weaver.paths import GEN_ROOT, STORY_TEMPLATES_ROOT
 
 EXPECTED_BUILTINS = [
     "拒絕吸毒",
+    "提防詐騙",
     "當四位角色都發現心上人既暗戀對像係自己朋友時會係點呢……",
     "貓貓鬥一番",
 ]
