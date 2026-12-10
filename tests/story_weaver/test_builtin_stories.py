@@ -96,3 +96,34 @@ def test_builtin_stories_listed_and_protected_from_delete(tmp_path, monkeypatch)
         assert game_resp.status_code == 200, f"/game failed for {story_name}"
 
     game_server.reset_runners()
+
+
+def test_classroom_mode_locks_settings_and_delete(tmp_path, monkeypatch):
+    from test_gameui import make_session
+
+    cp_root = str(tmp_path / "checkpoints")
+    monkeypatch.setenv("STORY_WEAVER_CHECKPOINTS", cp_root)
+    monkeypatch.setenv("CLASSROOM_MODE", "1")
+    game_server.reset_runners()
+    make_session(tmp_path / "checkpoints", "同學故事")
+    app = game_server.create_app(seed_builtins=False)
+    app.testing = True
+    client = app.test_client()
+
+    # Home hides /settings link
+    home_html = client.get("/").get_data(as_text=True)
+    assert "/settings" not in home_html
+    assert "CLASSROOM_MODE = true" in home_html
+
+    # /settings and /api/settings/llm* return 403
+    assert client.get("/settings").status_code == 403
+    assert client.get("/api/settings/llm").status_code == 403
+    assert client.post("/api/settings/llm", json={}).status_code == 403
+    assert client.post("/api/settings/llm/test", json={}).status_code == 403
+
+    # Story delete is blocked even for non-builtin stories in classroom mode
+    del_resp = client.post("/api/story/delete", json={"name": "同學故事"})
+    assert del_resp.status_code == 403
+    assert os.path.isdir(os.path.join(cp_root, "同學故事"))
+
+    game_server.reset_runners()

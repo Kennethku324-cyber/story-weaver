@@ -56,6 +56,11 @@ def _checkpoints_root() -> str:
     return os.environ.get("STORY_WEAVER_CHECKPOINTS", "results/checkpoints")
 
 
+def _is_classroom_mode() -> bool:
+    """課堂模式（CLASSROOM_MODE=1）：鎖定 /settings 同刪除功能，避免學生誤改設定或刪走同學故事。"""
+    return os.environ.get("CLASSROOM_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def get_runner(session: str) -> RoundRunner | None:
     """按 session 攞 RoundRunner（唔存在 → 新建；目錄唔存在 → None）。"""
     folder = os.path.join(_checkpoints_root(), session)
@@ -135,7 +140,7 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
 
     @app.get("/")
     def home():
-        return render_template("home.html")
+        return render_template("home.html", classroom_mode=_is_classroom_mode())
 
     # ---------------------------------------------------------------- 故事管理
 
@@ -189,6 +194,8 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
         folder = os.path.join(_checkpoints_root(), name)
         if not os.path.isdir(folder):
             return jsonify({"error": f"搵唔到故事「{name}」"}), 404
+        if _is_classroom_mode():
+            return jsonify({"error": "課堂模式已開啟，暫時唔可以刪除故事"}), 403
         if is_builtin_story(name, _checkpoints_root()):
             return jsonify({"error": "內建範本故事唔可以刪除，如果想重新開始可以撳「重玩」"}), 403
         # 推演中唔准刪
@@ -257,14 +264,25 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
 
     @app.get("/settings")
     def settings_page():
+        if _is_classroom_mode():
+            return (
+                "<div style='max-width:520px;margin:4em auto;text-align:center;font-family:sans-serif'>"
+                "<h3>課堂模式已開啟</h3>"
+                "<p>系統設定已由老師鎖定，唔需要輸入 API Key，直接返去首頁開始玩就得！</p>"
+                "<p><a href='/' style='color:#b3541e'>← 返回首頁</a></p></div>"
+            ), 403
         return render_template("settings.html")
 
     @app.get("/api/settings/llm")
     def api_settings_get():
+        if _is_classroom_mode():
+            return jsonify({"ok": False, "error": "課堂模式已開啟，設定已鎖定"}), 403
         return jsonify(load_settings())
 
     @app.post("/api/settings/llm")
     def api_settings_save():
+        if _is_classroom_mode():
+            return jsonify({"ok": False, "error": "課堂模式已開啟，唔可以更改設定"}), 403
         payload = request.get_json(silent=True) or {}
         errors = save_settings(payload)
         if errors:
@@ -273,6 +291,8 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
 
     @app.post("/api/settings/llm/test")
     def api_settings_test():
+        if _is_classroom_mode():
+            return jsonify({"ok": False, "error": "課堂模式已開啟，設定已鎖定"}), 403
         cfg = request.get_json(silent=True) or {}
         ok, message = test_llm(cfg)
         return jsonify({"ok": ok, "message": message})

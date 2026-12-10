@@ -24,13 +24,16 @@
   <h2>Story Weaver</h2>
   <p>你係導演，唔係玩家——設定角色，睇住佢哋生活，喺關鍵時刻插手。</p>
   <p><a href='/setup' style='display:inline-block;padding:.7em 1.8em;background:#b3541e;color:#fff;border-radius:999px;text-decoration:none;font-weight:bold'>開始新故事</a></p>
+  {% if not classroom_mode %}
   <p><a href='/settings' style='color:#888'>⚙ LLM 設定</a></p>
+  {% endif %}
 
   <div class="story-list" id="story-list"></div>
 </div>
 
 <script>
 (function () {
+  var CLASSROOM_MODE = {{ 'true' if classroom_mode else 'false' }};
   function renderStoryItem(s) {
     var item = document.createElement("div");
     item.className = "story-item";
@@ -70,7 +73,7 @@
     item.appendChild(info);
     item.appendChild(go);
     item.appendChild(replay);
-    if (!s.builtin) {
+    if (!s.builtin && !CLASSROOM_MODE) {
       var del = document.createElement("button");
       del.className = "btn-delete";
       del.textContent = "刪除";
