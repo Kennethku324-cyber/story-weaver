@@ -2,6 +2,7 @@
 
 import os
 import copy
+import threading
 
 from modules.utils import GenerativeAgentsMap, GenerativeAgentsKey
 from modules import utils
@@ -19,6 +20,7 @@ class Game:
         self.logger = logger or utils.IOLogger()
         self.maze = Maze(self.load_static(config["maze"]["path"]), self.logger)
         self.conversation = conversation
+        self.chat_lock = threading.Lock()
         self.agents = {}
         if "agent_base" in config:
             agent_base = config["agent_base"]
@@ -34,7 +36,9 @@ class Game:
             agent_config = utils.update_dict(agent_config, agent)
 
             agent_config["storage_root"] = os.path.join(storage_root, name)
-            self.agents[name] = Agent(agent_config, self.maze, self.conversation, self.logger)
+            agent_obj = Agent(agent_config, self.maze, self.conversation, self.logger)
+            agent_obj._chat_lock = self.chat_lock
+            self.agents[name] = agent_obj
 
         # [story-weaver:affinity] 共享 config dict 引用，每 step dump checkpoint 自動同步
         self._config = config  # [story-weaver:affinity]

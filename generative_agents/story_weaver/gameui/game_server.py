@@ -15,10 +15,13 @@ import os
 import threading
 import time
 
+from urllib.parse import quote
+
 from flask import Flask, jsonify, render_template, request
 
 from story_weaver.affinity.api import affinity_bp
 from story_weaver.gm.models import PlayerChoice
+from story_weaver.paths import STORY_TEMPLATES_ROOT
 from story_weaver.recap.api import configure as configure_recap
 from story_weaver.recap.api import recap_bp
 from story_weaver.recap.service import RecapService
@@ -181,6 +184,74 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
                     pass
                 stories.append(entry)
         return jsonify({"stories": stories})
+
+    @app.post("/api/story/clone")
+    def api_story_clone():
+        """由內建範本複製獨立個人故事（例如：提防詐騙-小明），避免多人互搶存檔。
+        若同名個人故事已存在，直接續玩（方便同學關咗分頁重開返自己嗰局）。"""
+        import datetime as _dt
+        import shutil as _shutil
+
+        data = request.get_json(silent=True) or {}
+        template = (data.get("template") or "").strip()
+        player_name = (data.get("player_name") or "").strip()
+
+        if not template or "/" in template or "\\" in template or ".." in template:
+            return jsonify({"ok": False, "error": "範本故事名唔啱"}), 400
+        if not player_name or len(player_name) > 20:
+            return jsonify({"ok": False, "error": "請輸入你嘅名字／學號（1–20 字）"}), 400
+        if any(ch in player_name for ch in ("/", "\\", "..", ":", "\n", "\r")):
+            return jsonify({"ok": False, "error": "名字唔可以包含 / \\ : 或 .."}), 400
+
+        src_dir = os.path.join(str(STORY_TEMPLATES_ROOT), template)
+        if not (
+            os.path.isfile(os.path.join(src_dir, "story.json"))
+            and os.path.isfile(os.path.join(src_dir, "sim_config.json"))
+        ):
+            # Fallback：容許由 checkpoints 內嘅內建故事複製（方便測試）
+            alt_dir = os.path.join(_checkpoints_root(), template)
+            if is_builtin_story(template, _checkpoints_root()) and os.path.isfile(
+                os.path.join(alt_dir, "sim_config.json")
+            ):
+                src_dir = alt_dir
+            else:
+                return jsonify({"ok": False, "error": f"搵唔到範本故事「{template}」"}), 404
+
+        target_name = f"{template}-{player_name}"
+        dst_dir = os.path.join(_checkpoints_root(), target_name)
+        redirect_url = f"/game?name={quote(target_name)}"
+
+        if os.path.isfile(os.path.join(dst_dir, "story.json")) and os.path.isfile(
+            os.path.join(dst_dir, "sim_config.json")
+        ):
+            return jsonify({"ok": True, "name": target_name, "redirect": redirect_url, "resumed": True}), 200
+
+        os.makedirs(dst_dir, exist_ok=True)
+        try:
+            with open(os.path.join(src_dir, "story.json"), "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            meta["story_name"] = target_name
+            meta["builtin"] = False
+            meta["source_template"] = template
+            meta["player_name"] = player_name
+            meta["created_at"] = _dt.datetime.now().isoformat(timespec="seconds")
+            with open(os.path.join(dst_dir, "story.json"), "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+
+            _shutil.copyfile(
+                os.path.join(src_dir, "sim_config.json"),
+                os.path.join(dst_dir, "sim_config.json"),
+            )
+            src_assets = os.path.join(src_dir, "agent_assets")
+            if os.path.isdir(src_assets):
+                _shutil.copytree(src_assets, os.path.join(dst_dir, "agent_assets"), dirs_exist_ok=True)
+        except Exception as e:
+            _shutil.rmtree(dst_dir, ignore_errors=True)
+            logger.exception("game_server: 複製範本故事失敗")
+            return jsonify({"ok": False, "error": f"開局失敗：{e}"}), 500
+
+        logger.info("game_server: 已由範本「%s」建立獨立故事「%s」", template, target_name)
+        return jsonify({"ok": True, "name": target_name, "redirect": redirect_url, "resumed": False}), 201
 
     @app.post("/api/story/delete")
     def api_story_delete():
@@ -462,6 +533,7 @@ def create_app(seed_builtins: bool | None = None) -> Flask:
 
         return jsonify({
             "status": state.status.value,
+            "queue_position": RoundRunner.queue_position(name) if state.status == UIStatus.SIMULATING else 0,
             "round": state.round,
             "max_rounds": runner.max_rounds(),
             "sim_time": sim_time,

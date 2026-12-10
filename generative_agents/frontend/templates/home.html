@@ -13,11 +13,13 @@
                        padding: .1em .6em; margin-left: .5em; vertical-align: middle; }
   .story-item .meta { color: #888; font-size: 13px; }
   .btn-continue { background: #b3541e; color: #fff; border: none; border-radius: 999px;
-                  padding: .4em 1.2em; text-decoration: none; white-space: nowrap; }
+                  padding: .4em 1.2em; text-decoration: none; white-space: nowrap; cursor: pointer; }
   .btn-delete { background: none; color: #c00; border: 1px solid #c00; border-radius: 999px;
                 padding: .4em 1em; cursor: pointer; white-space: nowrap; }
   .btn-replay { background: none; color: #888; border: 1px solid #888; border-radius: 999px;
                 padding: .4em 1em; cursor: pointer; margin-left: .4em; white-space: nowrap; }
+  .search-box { width: 100%; box-sizing: border-box; padding: .55em .9em; margin: .4em 0 .9em;
+                border: 1px solid #ccc; border-radius: 8px; font-size: 14px; }
 </style>
 
 <div class="home-wrap">
@@ -34,9 +36,40 @@
 <script>
 (function () {
   var CLASSROOM_MODE = {{ 'true' if classroom_mode else 'false' }};
+
+  function startFromTemplate(templateName) {
+    var saved = "";
+    try { saved = localStorage.getItem("sw_player_name") || ""; } catch (e) {}
+    var input = window.prompt(
+      "輸入你嘅名字或學號，系統會幫你開一個專屬「" + templateName + "」故事（重覆輸入同一個名可以續玩）：",
+      saved
+    );
+    if (input === null) return;
+    var playerName = input.trim();
+    if (!playerName) {
+      window.alert("請輸入名字或學號先可以開局。");
+      return;
+    }
+    try { localStorage.setItem("sw_player_name", playerName); } catch (e) {}
+    fetch("/api/story/clone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ template: templateName, player_name: playerName }),
+    }).then(function (r) { return r.json(); }).then(function (body) {
+      if (body.ok && body.redirect) {
+        location.href = body.redirect;
+      } else {
+        window.alert(body.error || "開局失敗，請再試一次");
+      }
+    }).catch(function () {
+      window.alert("網絡錯誤，請再試一次");
+    });
+  }
+
   function renderStoryItem(s) {
     var item = document.createElement("div");
     item.className = "story-item";
+    item.setAttribute("data-story-name", (s.name || "").toLowerCase());
     var info = document.createElement("div");
     info.className = "info";
     var statusText = s.status ? ("第 " + (s.round || 0) + " 回合") : "未開始";
@@ -50,11 +83,23 @@
       nameEl.appendChild(badge);
     }
     info.querySelector(".meta").textContent =
-      statusText + (s.characters.length ? " · " + s.characters.join("、") : "") +
+      (s.builtin ? "範本開新局" : statusText) +
+      (s.characters.length ? " · " + s.characters.join("、") : "") +
       (s.opening ? " · " + s.opening + "…" : "");
+
+    if (s.builtin) {
+      var startBtn = document.createElement("button");
+      startBtn.className = "btn-continue";
+      startBtn.textContent = "開始玩";
+      startBtn.addEventListener("click", function () { startFromTemplate(s.name); });
+      item.appendChild(info);
+      item.appendChild(startBtn);
+      return item;
+    }
+
     var go = document.createElement("a");
     go.className = "btn-continue";
-    go.textContent = (s.round && s.round > 0) ? "繼續玩" : (s.builtin ? "開始玩" : "繼續玩");
+    go.textContent = (s.round && s.round > 0) ? "繼續玩" : "繼續玩";
     go.href = "/game?name=" + encodeURIComponent(s.name);
     // [story-weaver:replay] 重玩掣 — 清空進度保留角色
     var replay = document.createElement("button");
@@ -73,7 +118,7 @@
     item.appendChild(info);
     item.appendChild(go);
     item.appendChild(replay);
-    if (!s.builtin && !CLASSROOM_MODE) {
+    if (!CLASSROOM_MODE) {
       var del = document.createElement("button");
       del.className = "btn-delete";
       del.textContent = "刪除";
@@ -100,7 +145,7 @@
     var custom = stories.filter(function (s) { return !s.builtin; });
     if (builtins.length) {
       var builtinTitle = document.createElement("h4");
-      builtinTitle.textContent = "範本故事";
+      builtinTitle.textContent = "範本故事（撳「開始玩」開自己獨立嗰局）";
       list.appendChild(builtinTitle);
       builtins.forEach(function (s) { list.appendChild(renderStoryItem(s)); });
     }
@@ -108,7 +153,23 @@
       var customTitle = document.createElement("h4");
       customTitle.textContent = "繼續之前嘅故事";
       list.appendChild(customTitle);
-      custom.forEach(function (s) { list.appendChild(renderStoryItem(s)); });
+      var customWrap = document.createElement("div");
+      if (custom.length >= 4) {
+        var search = document.createElement("input");
+        search.type = "search";
+        search.className = "search-box";
+        search.placeholder = "🔍 輸入你個名／故事名快速搵返自己嗰局…";
+        search.addEventListener("input", function () {
+          var q = search.value.trim().toLowerCase();
+          customWrap.querySelectorAll(".story-item").forEach(function (el) {
+            var nm = el.getAttribute("data-story-name") || "";
+            el.style.display = (!q || nm.indexOf(q) >= 0) ? "" : "none";
+          });
+        });
+        list.appendChild(search);
+      }
+      custom.forEach(function (s) { customWrap.appendChild(renderStoryItem(s)); });
+      list.appendChild(customWrap);
     }
   });
 })();

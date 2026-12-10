@@ -226,7 +226,11 @@ function pollState() {
     sinceFrame = resp.frame_latest || sinceFrame;
     $("#ui-round").text(resp.round);
     $("#ui-max-round").text(resp.max_rounds);
-    $("#ui-status").text(STATUS_TEXT[resp.status] || resp.status);
+    var statusLabel = STATUS_TEXT[resp.status] || resp.status;
+    if (resp.status === "simulating" && resp.queue_position && resp.queue_position > 0) {
+      statusLabel = "排隊中（第 " + resp.queue_position + " 位，輪到會自動開始）…";
+    }
+    $("#ui-status").text(statusLabel);
     $("#ui-sim-time").text(resp.sim_time || "—");
 
     appendFeed(resp.new_feed || [], resp.round);

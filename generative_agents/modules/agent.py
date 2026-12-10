@@ -526,8 +526,9 @@ class Agent:
 
     def _chat_with(self, other, focus):
         # 並行 think：對話會同時讀寫兩個 agent 嘅狀態（completion、記憶、事件），
-        # 全局鎖保證同一時間得一場對話；原本嘅 KW_CHAT 檢查喺鎖入面先係原子嘅。
-        with _CHAT_LOCK:
+        # 每局獨立 chat_lock 保證同局內一次一場對話，同時唔阻擋其他並發故事。
+        lock = getattr(self, "_chat_lock", _CHAT_LOCK)
+        with lock:
             return self._chat_with_locked(other, focus)
 
     def _chat_with_locked(self, other, focus):

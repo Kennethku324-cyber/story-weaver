@@ -36,7 +36,7 @@ if [ -d "$SRC" ]; then\n\
     fi\n\
   done\n\
 fi\n\
-cd /app/generative_agents && exec gunicorn story_weaver.gameui.game_server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 300\n\
+cd /app/generative_agents && exec gunicorn story_weaver.gameui.game_server:app --bind 0.0.0.0:$PORT --workers 1 --threads 24 --timeout 300\n\
 ' > /app/start.sh && chmod +x /app/start.sh
 
 EXPOSE 5001

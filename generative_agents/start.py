@@ -5,6 +5,7 @@ import time
 import logging
 import argparse
 import datetime
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 
 sim_timing_logger = logging.getLogger("sim_timing")
@@ -80,11 +81,12 @@ class SimulateServer:
                 + str(checkpoints_folder)
             )
 
-        # 创建游戏
-        game = create_game(name, static_root, config, conversation, logger=self.logger)
-        game.reset_game()
-
-        self.game = get_game()
+        # 创建游戏（使用此 server 專屬嘅獨立 ContextVar 命名空間，支援多局並發推演）
+        self._ctx_map = {}
+        with self.context():
+            game = create_game(name, static_root, config, conversation, logger=self.logger)
+            game.reset_game()
+            self.game = get_game()
         self.tile_size = self.game.maze.tile_size
         self.agent_status = {}
         if "agent_base" in config:
@@ -147,69 +149,73 @@ class SimulateServer:
                 if name in self.config.get("agents", {}):
                     self.config["agents"][name]["coord"] = list(agent.coord)
 
+    def context(self):
+        """進入此 SimulateServer 專屬嘅 game/timer 上下文（多故事並發隔離）。"""
+        return utils.GenerativeAgentsMap.use_context(self._ctx_map)
+
     def simulate(self, step, stride=0):
-        timer = utils.get_timer()
-        for i in range(self.start_step, self.start_step + step):
-            step_start = time.perf_counter()
-            title = "Simulate Step[{}/{}, time: {}]".format(i+1, self.start_step + step, timer.get_date())
-            self.logger.info("\n" + utils.split_line(title, "="))
+        with self.context():
+            timer = utils.get_timer()
+            for i in range(self.start_step, self.start_step + step):
+                step_start = time.perf_counter()
+                title = "Simulate Step[{}/{}, time: {}]".format(i+1, self.start_step + step, timer.get_date())
+                self.logger.info("\n" + utils.split_line(title, "="))
 
-            # [story-weaver:parallel] 並行 think + 串行 apply：
-            # think 階段係 LLM I/O bound，用 thread 並行（對話由 _CHAT_LOCK 互斥）；
-            # apply 階段（config / status / checkpoint）維持串行，順序同原本一致。
-            # 語義差異：agent 唔再即時見到同一步較早 agent 嘅新事件，要下一步先見到。
-            def _think(name, status):
-                think_start = time.perf_counter()
-                plan = self.game.agent_think(name, status)["plan"]
-                sim_timing_logger.info(
-                    "agent_think step=%d agent=%s duration=%.2fs",
-                    i + 1, name, time.perf_counter() - think_start,
-                )
-                return plan
-
-            with ThreadPoolExecutor(max_workers=max(1, len(self.agent_status))) as pool:
-                futures = {
-                    name: pool.submit(_think, name, status)
-                    for name, status in self.agent_status.items()
-                }
-                for name, status in self.agent_status.items():
-                    plan = futures[name].result()
-                    agent = self.game.get_agent(name)
-                    if name not in self.config["agents"]:
-                        self.config["agents"][name] = {}
-                    self.config["agents"][name].update(agent.to_dict())
-                    if plan.get("path"):
-                        status["coord"], status["path"] = plan["path"][-1], []
-                    self.config["agents"][name].update(
-                        # {"coord": status["coord"], "path": plan["path"]}
-                        {"coord": status["coord"]}
+                # [story-weaver:parallel] 並行 think + 串行 apply：
+                # think 階段係 LLM I/O bound，用 thread 並行（對話由每局 chat_lock 互斥）；
+                # 每個 worker thread 繼承當前 server 嘅 ContextVar（game + timer 隔離）。
+                def _think(name, status):
+                    think_start = time.perf_counter()
+                    plan = self.game.agent_think(name, status)["plan"]
+                    sim_timing_logger.info(
+                        "agent_think step=%d agent=%s duration=%.2fs",
+                        i + 1, name, time.perf_counter() - think_start,
                     )
+                    return plan
 
-            sim_time = timer.get_date("%Y%m%d-%H:%M")
-            self.config.update(
-                {
-                    "time": sim_time,
-                    "step": i + 1,
-                }
-            )
-            # 保存Agent活动数据
-            with open(f"{self.checkpoints_folder}/simulate-{sim_time.replace(':', '')}.json", "w", encoding="utf-8") as f:
-                f.write(json.dumps(self.config, indent=2, ensure_ascii=False))
-            # 保存对话数据
-            with open(f"{self.checkpoints_folder}/conversation.json", "w", encoding="utf-8") as f:
-                f.write(json.dumps(self.game.conversation, indent=2, ensure_ascii=False))
+                with ThreadPoolExecutor(max_workers=max(1, len(self.agent_status))) as pool:
+                    futures = {
+                        name: pool.submit(contextvars.copy_context().run, _think, name, status)
+                        for name, status in self.agent_status.items()
+                    }
+                    for name, status in self.agent_status.items():
+                        plan = futures[name].result()
+                        agent = self.game.get_agent(name)
+                        if name not in self.config["agents"]:
+                            self.config["agents"][name] = {}
+                        self.config["agents"][name].update(agent.to_dict())
+                        if plan.get("path"):
+                            status["coord"], status["path"] = plan["path"][-1], []
+                        self.config["agents"][name].update(
+                            # {"coord": status["coord"], "path": plan["path"]}
+                            {"coord": status["coord"]}
+                        )
 
-            # [story-weaver:affinity] 回合尾掛鉤：GM 系統經 apply_gm_response 調整好感度；
-            # 本系統保證 apply_gm_response 任何異常都唔會 throw 上嚟（內部 try/except + failsafe）
-            if self.gm_hook is not None and (i + 1) % self.steps_per_round == 0:  # [story-weaver:affinity]
-                self.gm_hook(self.game, i + 1)  # [story-weaver:affinity]
+                sim_time = timer.get_date("%Y%m%d-%H:%M")
+                self.config.update(
+                    {
+                        "time": sim_time,
+                        "step": i + 1,
+                    }
+                )
+                # 保存Agent活动数据
+                with open(f"{self.checkpoints_folder}/simulate-{sim_time.replace(':', '')}.json", "w", encoding="utf-8") as f:
+                    f.write(json.dumps(self.config, indent=2, ensure_ascii=False))
+                # 保存对话数据
+                with open(f"{self.checkpoints_folder}/conversation.json", "w", encoding="utf-8") as f:
+                    f.write(json.dumps(self.game.conversation, indent=2, ensure_ascii=False))
 
-            if stride > 0:
-                timer.forward(stride)
-            sim_timing_logger.info(
-                "step_done step=%d duration=%.2fs",
-                i + 1, time.perf_counter() - step_start,
-            )
+                # [story-weaver:affinity] 回合尾掛鉤：GM 系統經 apply_gm_response 調整好感度；
+                # 本系統保證 apply_gm_response 任何異常都唔會 throw 上嚟（內部 try/except + failsafe）
+                if self.gm_hook is not None and (i + 1) % self.steps_per_round == 0:  # [story-weaver:affinity]
+                    self.gm_hook(self.game, i + 1)  # [story-weaver:affinity]
+
+                if stride > 0:
+                    timer.forward(stride)
+                sim_timing_logger.info(
+                    "step_done step=%d duration=%.2fs",
+                    i + 1, time.perf_counter() - step_start,
+                )
 
     def load_static(self, path):
         return utils.load_dict(os.path.join(self.static_root, path))

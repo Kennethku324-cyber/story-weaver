@@ -10,6 +10,8 @@ pending 決策由 gm_state.json 持有；本類只管狀態機 + 線程 + 全局
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from contextlib import nullcontext
 import json
 import logging
 import os
@@ -77,10 +79,75 @@ def scan_checkpoints(checkpoints_folder: str) -> tuple[int, list[str], dict | No
     return last_step, skipped, latest_config
 
 
-class RoundRunner:
-    """包裝 SimulateServer + GMDirector + RecapService + FrameBuffer。"""
+MAX_CONCURRENT_SIMS = max(1, int(os.environ.get("STORY_WEAVER_MAX_CONCURRENT_SIMS", "6")))
+MAX_CACHED_SERVERS = max(1, int(os.environ.get("STORY_WEAVER_MAX_CACHED_SERVERS", "6")))
 
-    _global_sim_lock = threading.Lock()  # process-wide：GenerativeAgentsMap 係全局單例
+
+class RoundRunner:
+    """包裝 SimulateServer + GMDirector + RecapService + FrameBuffer。
+
+    支援多故事並發推演（預設最多 6 路並行，超出自動排隊，唔會彈 409），
+    配合 ContextVar 隔離每局 game/timer，並以 LRU 控管活躍 SimulateServer 數量以保護 2GB 記憶體。
+    """
+
+    _sim_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_SIMS)
+    _max_concurrent_sims = MAX_CONCURRENT_SIMS
+    _max_cached_servers = MAX_CACHED_SERVERS
+    _queue_lock = threading.Lock()
+    _waiting_queue: list[str] = []
+    _active_sessions: set[str] = set()
+    _cache_lock = threading.Lock()
+    _cached_server_runners: "OrderedDict[str, RoundRunner]" = OrderedDict()
+
+    @classmethod
+    def configure_concurrency(cls, max_concurrent: int, max_cached: int | None = None) -> None:
+        """調整全局並發推演上限與 server 緩存上限（測試或調優用）。"""
+        cls._max_concurrent_sims = max(1, int(max_concurrent))
+        cls._sim_semaphore = threading.BoundedSemaphore(cls._max_concurrent_sims)
+        if max_cached is not None:
+            cls._max_cached_servers = max(1, int(max_cached))
+        with cls._queue_lock:
+            cls._waiting_queue.clear()
+            cls._active_sessions.clear()
+        with cls._cache_lock:
+            cls._cached_server_runners.clear()
+
+    @classmethod
+    def queue_position(cls, session: str) -> int:
+        """返回 session 喺等待隊列嘅 1-based 位置；0 代表冇排隊（已執行緊或待命）。"""
+        with cls._queue_lock:
+            try:
+                return cls._waiting_queue.index(session) + 1
+            except ValueError:
+                return 0
+
+    @classmethod
+    def active_count(cls) -> int:
+        with cls._queue_lock:
+            return len(cls._active_sessions)
+
+    @classmethod
+    def _touch_server_cache(cls, runner: "RoundRunner") -> None:
+        to_evict: list[RoundRunner] = []
+        with cls._cache_lock:
+            cls._cached_server_runners[runner.session] = runner
+            cls._cached_server_runners.move_to_end(runner.session)
+            if len(cls._cached_server_runners) > cls._max_cached_servers:
+                for sess, cand in list(cls._cached_server_runners.items()):
+                    if len(cls._cached_server_runners) <= cls._max_cached_servers:
+                        break
+                    if cand is runner or cand._sim_lock.locked():
+                        continue
+                    cls._cached_server_runners.pop(sess, None)
+                    to_evict.append(cand)
+        for cand in to_evict:
+            if cand._server_lock.acquire(blocking=False):
+                try:
+                    if not cand._sim_lock.locked():
+                        cand._server = None
+                        logger.info("round_runner: 釋放閒置故事「%s」嘅 server 記憶體", cand.session)
+                finally:
+                    cand._server_lock.release()
 
     def __init__(
         self,
@@ -102,6 +169,7 @@ class RoundRunner:
         self._recap = recap
         self._server = None
         self._server_lock = threading.Lock()
+        self._sim_lock = threading.Lock()  # 單故事防重入鎖（同一個故事唔可同時跑兩回合）
         self._server_factory = server_factory  # 測試注入用
         self._thread: threading.Thread | None = None
         self._narrator = None
@@ -325,7 +393,7 @@ class RoundRunner:
         )
 
     def _get_server(self):
-        # 鎖住：prewarm 同 start_round 可能同時建 server（GenerativeAgentsMap 係全局單例）
+        # 每個 SimulateServer 都有自己獨立嘅 ContextVar 空間，支援多故事並行
         _debug_log(self.folder, "_get_server: waiting for _server_lock...")
         with self._server_lock:
             _debug_log(self.folder, f"_get_server: lock acquired, _server is None = {self._server is None}")
@@ -333,7 +401,14 @@ class RoundRunner:
                 _debug_log(self.folder, "_get_server: building server...")
                 self._server = self._build_server()
                 _debug_log(self.folder, "_get_server: server built")
-        return self._server
+            server = self._server
+        self._touch_server_cache(self)
+        return server
+
+    @staticmethod
+    def _server_context(server):
+        ctx_fn = getattr(server, "context", None)
+        return ctx_fn() if callable(ctx_fn) else nullcontext()
 
     def prewarm(self) -> None:
         """背景預建 SimulateServer：暫時停用（debug 中，prewarm lock 問題）。"""
@@ -341,8 +416,8 @@ class RoundRunner:
         return
 
     def start_round(self) -> int:
-        """開下一回合。status 唔啱 / 已有推演 → RoundBusyError。返回回合編號。
-        server 建造同 GM 準備全部喺背景線程做，API 即刻返（前端即見「推演中」）。"""
+        """開下一回合。同一個故事重入 / status 唔啱 → RoundBusyError。
+        多故事並發時會自動進入 6 路並行隊列，唔會因為隔離故事推演緊而報 409。"""
         state = self.store.load()
         if state.status == UIStatus.FINISHED:
             raise RoundBusyError("故事已完結")
@@ -350,7 +425,7 @@ class RoundRunner:
             raise RoundBusyError("等待玩家決策")
         if state.status == UIStatus.SIMULATING:
             raise RoundBusyError("推演進行中")
-        if not RoundRunner._global_sim_lock.acquire(blocking=False):
+        if not self._sim_lock.acquire(blocking=False):
             raise RoundBusyError("推演進行中")
 
         round_no = state.round + 1
@@ -358,6 +433,9 @@ class RoundRunner:
             with self.store.mutate() as s:
                 s.status = UIStatus.SIMULATING
                 s.error = None
+            with RoundRunner._queue_lock:
+                if self.session not in RoundRunner._waiting_queue:
+                    RoundRunner._waiting_queue.append(self.session)
             _debug_log(self.folder, f"start_round: creating thread for round {round_no}")
             self._thread = threading.Thread(
                 target=self._run_round, args=(round_no,), daemon=True
@@ -366,7 +444,10 @@ class RoundRunner:
             _debug_log(self.folder, f"start_round: thread started, id={self._thread.ident}")
             return round_no
         except Exception:
-            RoundRunner._global_sim_lock.release()
+            with RoundRunner._queue_lock:
+                if self.session in RoundRunner._waiting_queue:
+                    RoundRunner._waiting_queue.remove(self.session)
+            self._sim_lock.release()
             raise
 
     def _run_round(self, round_no: int) -> None:
@@ -391,10 +472,10 @@ class RoundRunner:
             # lock 已喺 _run_round_inner 嘅 finally 釋放，唔使再 release
 
     def _can_reuse_server(self) -> bool:
-        """只有全局 GenerativeAgentsMap 單例仲屬於本故事先可以安全重用 server。"""
+        """若本故事 server 仍在緩存中（未因 LRU 釋放），直接安全重用。"""
         if self._server is None:
             return False
-        if self._server_factory is not None:
+        if self._server_factory is not None or hasattr(self._server, "context"):
             return True
         try:
             from modules.game import get_game
@@ -404,16 +485,24 @@ class RoundRunner:
 
     def _run_round_inner(self, round_no: int) -> None:
         _debug_log(self.folder, f"_run_round_inner: ENTER round={round_no}")
+        sem = RoundRunner._sim_semaphore
+        acquired_sem = False
         try:
-            # 同一故事跨回合重用 server（保留已注入嘅記憶同好感度，免去每回合重建開銷）；
-            # 若中間有其他故事替換咗全局 game 單例，先強制重建。
+            sem.acquire()
+            acquired_sem = True
+            with RoundRunner._queue_lock:
+                if self.session in RoundRunner._waiting_queue:
+                    RoundRunner._waiting_queue.remove(self.session)
+                RoundRunner._active_sessions.add(self.session)
+
             state = self.store.load()
             with self._server_lock:
                 if self._server is not None and not self._can_reuse_server():
                     self._server = None
             logger.info(
-                "round_runner: 第 %d 回合開始 — sim_step_cursor=%d, steps=%d",
-                round_no, state.sim_step_cursor, self.steps_per_round()
+                "round_runner: 第 %d 回合開始 — session=%s, sim_step_cursor=%d, steps=%d (active=%d)",
+                round_no, self.session, state.sim_step_cursor, self.steps_per_round(),
+                RoundRunner.active_count(),
             )
             server = self._get_server()
             server.start_step = state.sim_step_cursor
@@ -421,36 +510,37 @@ class RoundRunner:
                 "round_runner: server ready — start_step=%d, config_step=%d",
                 server.start_step, server.config.get("step", -1)
             )
-            gm = self._get_gm()
-            try:
-                gm.on_round_start(server)
-            except Exception:
-                logger.error("round_runner: gm.on_round_start 失敗", exc_info=True)
-                raise
-            steps = self.steps_per_round()
-            # [story-weaver:streaming] 背景 scanner：simulation 每生成一個 checkpoint
-            # 就即刻 scan 入 FrameBuffer，等 frontend poll 到最新 movement frames
-            _scan_stop = threading.Event()
-            def _bg_scan():
-                while not _scan_stop.is_set():
-                    try:
-                        self.frames.scan(state.processed_steps)
-                    except Exception:
-                        pass
-                    _scan_stop.wait(1.0)  # 每秒 scan 一次
-            _scan_thread = threading.Thread(target=_bg_scan, daemon=True)
-            _scan_thread.start()
-            try:
-                server.simulate(steps, state.stride)
-            finally:
-                _scan_stop.set()
-                _scan_thread.join(timeout=2)
-            logger.info("round_runner: simulate 完成 — %d steps", steps)
-            try:
-                self._on_round_complete(server, round_no, steps)
-            except Exception:
-                logger.error("round_runner: _on_round_complete 失敗", exc_info=True)
-                raise
+            with self._server_context(server):
+                gm = self._get_gm()
+                try:
+                    gm.on_round_start(server)
+                except Exception:
+                    logger.error("round_runner: gm.on_round_start 失敗", exc_info=True)
+                    raise
+                steps = self.steps_per_round()
+                # [story-weaver:streaming] 背景 scanner：simulation 每生成一個 checkpoint
+                # 就即刻 scan 入 FrameBuffer，等 frontend poll 到最新 movement frames
+                _scan_stop = threading.Event()
+                def _bg_scan():
+                    while not _scan_stop.is_set():
+                        try:
+                            self.frames.scan(state.processed_steps)
+                        except Exception:
+                            pass
+                        _scan_stop.wait(1.0)  # 每秒 scan 一次
+                _scan_thread = threading.Thread(target=_bg_scan, daemon=True)
+                _scan_thread.start()
+                try:
+                    server.simulate(steps, state.stride)
+                finally:
+                    _scan_stop.set()
+                    _scan_thread.join(timeout=2)
+                logger.info("round_runner: simulate 完成 — %d steps", steps)
+                try:
+                    self._on_round_complete(server, round_no, steps)
+                except Exception:
+                    logger.error("round_runner: _on_round_complete 失敗", exc_info=True)
+                    raise
         except Exception as e:
             import traceback
             tb = traceback.format_exc()
@@ -462,7 +552,13 @@ class RoundRunner:
             except Exception:
                 pass
         finally:
-            RoundRunner._global_sim_lock.release()
+            with RoundRunner._queue_lock:
+                if self.session in RoundRunner._waiting_queue:
+                    RoundRunner._waiting_queue.remove(self.session)
+                RoundRunner._active_sessions.discard(self.session)
+            if acquired_sem:
+                sem.release()
+            self._sim_lock.release()
 
     def _on_round_complete(self, server, round_no: int, steps: int | None = None) -> None:
         state = self.store.load()
@@ -547,7 +643,8 @@ class RoundRunner:
         server = self._get_server()
         gm = self._get_gm()
 
-        report = gm.apply_player_choice(server, round_no, choice)
+        with self._server_context(server):
+            report = gm.apply_player_choice(server, round_no, choice)
         if not report.ok:
             return report, state.status  # 邊界 6：拒絕唔消耗回合
 
@@ -589,7 +686,8 @@ class RoundRunner:
             s.error = None
         if finished:
             try:
-                gm.generate_finale(server)
+                with self._server_context(server):
+                    gm.generate_finale(server)
             except Exception:
                 logger.warning("round_runner: finale 生成失敗", exc_info=True)
         return report, UIStatus.FINISHED if finished else UIStatus.IDLE
